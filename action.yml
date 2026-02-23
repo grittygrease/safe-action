@@ -1,0 +1,98 @@
+name: 'SAFE Encrypt/Decrypt'
+description: 'Encrypt and decrypt files with SAFE — post-quantum, multi-recipient file encryption'
+author: 'grittygrease'
+
+branding:
+  icon: 'lock'
+  color: 'green'
+
+inputs:
+  command:
+    description: 'Command to run: encrypt, decrypt, info'
+    required: true
+  input:
+    description: 'Input file path'
+    required: false
+  output:
+    description: 'Output file path'
+    required: false
+  password:
+    description: 'Password for encryption/decryption'
+    required: false
+  recipients:
+    description: 'Recipients (space-separated: key paths, github:username, composable paths)'
+    required: false
+  key:
+    description: 'Private key file path for decryption'
+    required: false
+  version:
+    description: 'SAFE CLI version to install'
+    required: false
+    default: 'latest'
+
+outputs:
+  stdout:
+    description: 'Command stdout (for decrypt to stdout or info)'
+    value: ${{ steps.run.outputs.stdout }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install SAFE CLI
+      shell: bash
+      run: |
+        if command -v safe >/dev/null 2>&1; then
+          echo "SAFE CLI already installed"
+          safe --help | head -1
+          exit 0
+        fi
+
+        OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+        ARCH=$(uname -m)
+        [ "$ARCH" = "x86_64" ] && ARCH=amd64
+        [ "$ARCH" = "aarch64" ] && ARCH=arm64
+
+        VERSION="${{ inputs.version }}"
+        if [ "$VERSION" = "latest" ]; then
+          URL="https://thesafe.dev/downloads/safe-${OS}-${ARCH}"
+        else
+          URL="https://github.com/grittygrease/safe/releases/download/v${VERSION}/safe-${OS}-${ARCH}"
+        fi
+
+        echo "Downloading SAFE from $URL"
+        curl -sL "$URL" -o /usr/local/bin/safe
+        chmod +x /usr/local/bin/safe
+        safe --help | head -1
+
+    - name: Run SAFE command
+      id: run
+      shell: bash
+      run: |
+        ARGS="${{ inputs.command }}"
+
+        if [ -n "${{ inputs.input }}" ]; then
+          ARGS="$ARGS ${{ inputs.input }}"
+        fi
+
+        if [ -n "${{ inputs.output }}" ]; then
+          ARGS="$ARGS -o ${{ inputs.output }}"
+        fi
+
+        if [ -n "${{ inputs.password }}" ]; then
+          ARGS="$ARGS -p ${{ inputs.password }}"
+        fi
+
+        if [ -n "${{ inputs.recipients }}" ]; then
+          for r in ${{ inputs.recipients }}; do
+            ARGS="$ARGS -r $r"
+          done
+        fi
+
+        if [ -n "${{ inputs.key }}" ]; then
+          ARGS="$ARGS -k ${{ inputs.key }}"
+        fi
+
+        echo "Running: safe $ARGS"
+        OUTPUT=$(safe $ARGS 2>&1) || { echo "$OUTPUT"; exit 1; }
+        echo "$OUTPUT"
+        echo "stdout=$OUTPUT" >> "$GITHUB_OUTPUT"
